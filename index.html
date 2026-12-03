@@ -708,8 +708,30 @@
     white-space: nowrap;
     border-bottom: 0.5px solid var(--jt-line);
     cursor: pointer;
+    user-select: none;
     z-index: 2;
   }
+  table.dt thead th.th-active { color: var(--jt-text-primary); font-weight: 700; }
+  .sort-ic {
+    display: inline-flex;
+    flex-direction: column;
+    vertical-align: middle;
+    margin-left: 3px;
+    line-height: 0;
+    gap: 1.5px;
+    position: relative;
+    top: -1px;
+  }
+  .sort-ic i {
+    display: block;
+    width: 0; height: 0;
+    border-left: 3px solid transparent;
+    border-right: 3px solid transparent;
+  }
+  .sort-ic i.up { border-bottom: 4px solid #C9CDD4; }
+  .sort-ic i.dn { border-top: 4px solid #C9CDD4; }
+  th.sort-asc .sort-ic i.up { border-bottom-color: var(--jt-brand); }
+  th.sort-desc .sort-ic i.dn { border-top-color: var(--jt-brand); }
   table.dt tbody td {
     padding: 9px 8px;
     border-bottom: 0.5px solid var(--jt-line);
@@ -2852,7 +2874,7 @@ function buildSubpageContent(sp, idx) {
         <div class="card">
           <div class="sec-hd">
             <div class="sec-title">${multi ? '网点揽收进度' : '揽收进度明细'}</div>
-            <button class="sec-action" onclick="APP_STATE.subpages[${idx}].props.sortAsc=!APP_STATE.subpages[${idx}].props.sortAsc;renderSubpages()">排序 ${sortAsc?'↑':'↓'}</button>
+            
           </div>
           ${!multi ? `
             <div class="chip-row">
@@ -4557,6 +4579,65 @@ function setLang(lang) {
   showToast(getLangMeta(lang).toast);
 }
 
+function parseCellVal(td) {
+  const raw = (td.textContent || '').replace(/复制|Copy|Salin|Sao chép|คัดลอก/g, '').trim();
+  // Match leading number (handles %, commas, negatives, RM)
+  const clean = raw.replace(/^RMs*/i, '').replace(/,/g, '');
+  const m = clean.match(/^-?d+(?:.d+)?/);
+  if (m && (/^-?d/.test(clean) || /%$/.test(clean))) {
+    return { num: parseFloat(m[0]), isNum: true, text: raw };
+  }
+  return { num: NaN, isNum: false, text: raw };
+}
+
+function attachTableSorting(root) {
+  if (!root) return;
+  root.querySelectorAll('table.dt').forEach(table => {
+    const thead = table.querySelector('thead');
+    const tbody = table.querySelector('tbody');
+    if (!thead || !tbody) return;
+    const ths = Array.from(thead.querySelectorAll('th'));
+    if (ths.length < 2) return;
+    ths.forEach((th, colIdx) => {
+      if (th.dataset.sortBound) return;
+      th.dataset.sortBound = '1';
+      // Skip pure rank '#' column
+      const label = (th.textContent || '').trim();
+      if (label === '#') return;
+      const ic = document.createElement('span');
+      ic.className = 'sort-ic';
+      ic.innerHTML = '<i class="up"></i><i class="dn"></i>';
+      th.appendChild(ic);
+      th.addEventListener('click', () => {
+        const curDir = th.classList.contains('sort-desc') ? 'desc' : th.classList.contains('sort-asc') ? 'asc' : '';
+        const nextDir = curDir === 'desc' ? 'asc' : 'desc';
+        ths.forEach(h => h.classList.remove('sort-asc', 'sort-desc', 'th-active'));
+        th.classList.add(nextDir === 'asc' ? 'sort-asc' : 'sort-desc', 'th-active');
+
+        const allRows = Array.from(tbody.querySelectorAll('tr'));
+        // Keep summary/total row pinned at bottom
+        const pinned = [];
+        const sortable = [];
+        allRows.forEach(tr => {
+          const firstTxt = (tr.children[0]?.textContent || '').trim();
+          if (/^(合计|Total|Jumlah|Tổng|รวม)$/.test(firstTxt)) pinned.push(tr);
+          else sortable.push(tr);
+        });
+        const lang = APP_STATE.lang === 'zh' ? 'zh-CN' : (APP_STATE.lang || 'en');
+        sortable.sort((a, b) => {
+          const va = parseCellVal(a.children[colIdx] || a);
+          const vb = parseCellVal(b.children[colIdx] || b);
+          let cmp = 0;
+          if (va.isNum && vb.isNum) cmp = va.num - vb.num;
+          else cmp = va.text.localeCompare(vb.text, lang, { numeric: true });
+          return nextDir === 'asc' ? cmp : -cmp;
+        });
+        sortable.concat(pinned).forEach(tr => tbody.appendChild(tr));
+      });
+    });
+  });
+}
+
 const __origRenderApp = renderApp;
 renderApp = function() {
   __origRenderApp();
@@ -4564,6 +4645,7 @@ renderApp = function() {
   if (sb) sb.classList.toggle('red-theme', APP_STATE.mainTab === 'home');
   localizeDOM(document.getElementById('main-container'));
   localizeDOM(document.getElementById('tabbar'));
+  attachTableSorting(document.getElementById('main-container'));
   syncLangUI();
 };
 
@@ -4571,6 +4653,7 @@ const __origRenderSubpages = renderSubpages;
 renderSubpages = function() {
   __origRenderSubpages();
   localizeDOM(document.getElementById('subpage-stack'));
+  attachTableSorting(document.getElementById('subpage-stack'));
 };
 
 const __origOpenModal = openModal;
